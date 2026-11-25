@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // SPDX-FileCopyrightText: Silicon Laboratories Inc. <https://www.silabs.com>
 // SPDX-FileCopyrightText: Z-Wave Alliance <https://z-wavealliance.org>
+using System.Linq;
 using NUnit.Framework;
 using ZWave.Enums;
 using ZWave.Devices;
@@ -475,6 +476,108 @@ namespace BasicApplicationTests.Devices
             Assert.IsTrue(network.HasNifCommandClass(ZWave.CommandClasses.COMMAND_CLASS_TIME.ID));
             Assert.IsFalse(network.HasSecureCommandClass(ZWave.CommandClasses.COMMAND_CLASS_TIME.ID));
             Assert.IsFalse(network.HasNifCommandClass(ZWave.CommandClasses.COMMAND_CLASS_VERSION.ID));
+        }
+
+        [Test]
+        public void SecureCommandClassesOfOwnNode_WithoutAList_AreAllButTheAlwaysNonSecureOnes()
+        {
+            // User Credential is in no list of the NetworkViewPoint. Security 0 is never in the S0/S2 Commands Supported Report.
+            var network = new NetworkViewPoint(null);
+            network.NodeTag = new NodeTag(1);
+            network.SetCommandClasses(new byte[]
+            {
+                ZWave.CommandClasses.COMMAND_CLASS_ZWAVEPLUS_INFO.ID,
+                ZWave.CommandClasses.COMMAND_CLASS_SECURITY.ID,
+                ZWave.CommandClasses.COMMAND_CLASS_SECURITY_2.ID,
+                ZWave.CommandClasses.COMMAND_CLASS_USER_CREDENTIAL.ID,
+                ZWave.CommandClasses.COMMAND_CLASS_VERSION.ID
+            });
+            network.SetNifInclusionState(InclusionStates.IncludedSecurely, isAccessEndDevice: false);
+
+            byte[] secureCommandClasses = new byte[]
+            {
+                ZWave.CommandClasses.COMMAND_CLASS_USER_CREDENTIAL.ID,
+                ZWave.CommandClasses.COMMAND_CLASS_VERSION.ID
+            };
+            Assert.AreEqual(secureCommandClasses, network.GetSecureCommandClasses());
+            Assert.AreEqual(
+                new byte[]
+                {
+                    ZWave.CommandClasses.COMMAND_CLASS_ZWAVEPLUS_INFO.ID,
+                    ZWave.CommandClasses.COMMAND_CLASS_SECURITY.ID,
+                    ZWave.CommandClasses.COMMAND_CLASS_SECURITY_2.ID
+                },
+                network.GetNifCommandClasses());
+            Assert.IsTrue(network.HasSecureCommandClass(ZWave.CommandClasses.COMMAND_CLASS_USER_CREDENTIAL.ID));
+            Assert.IsFalse(network.HasSecureCommandClass(ZWave.CommandClasses.COMMAND_CLASS_SECURITY.ID));
+
+            // Security 0 in a list of the application is ignored as well.
+            network.SetSecureCommandClasses(new byte[] { ZWave.CommandClasses.COMMAND_CLASS_SECURITY.ID, ZWave.CommandClasses.COMMAND_CLASS_VERSION.ID });
+            Assert.AreEqual(new byte[] { ZWave.CommandClasses.COMMAND_CLASS_VERSION.ID }, network.GetSecureCommandClasses());
+        }
+
+        [Test]
+        public void SecureCommandClassesOfOwnNode_NeverHoldTheMarkAndTheControlledCommandClasses()
+        {
+            // Basic is controlled only. The mark and Basic stay in the NIF, without a list of the application and with one that
+            // names Basic.
+            var network = new NetworkViewPoint(null);
+            network.NodeTag = new NodeTag(1);
+            network.SetCommandClasses(new byte[]
+            {
+                ZWave.CommandClasses.COMMAND_CLASS_ZWAVEPLUS_INFO.ID,
+                ZWave.CommandClasses.COMMAND_CLASS_SECURITY_2.ID,
+                ZWave.CommandClasses.COMMAND_CLASS_VERSION.ID,
+                ZWave.CommandClasses.COMMAND_CLASS_MARK.ID,
+                ZWave.CommandClasses.COMMAND_CLASS_BASIC.ID
+            });
+            network.SetNifInclusionState(InclusionStates.IncludedSecurely, isAccessEndDevice: false);
+
+            byte[] secureCommandClasses = new byte[] { ZWave.CommandClasses.COMMAND_CLASS_VERSION.ID };
+            byte[] nifCommandClasses = new byte[]
+            {
+                ZWave.CommandClasses.COMMAND_CLASS_ZWAVEPLUS_INFO.ID,
+                ZWave.CommandClasses.COMMAND_CLASS_SECURITY_2.ID,
+                ZWave.CommandClasses.COMMAND_CLASS_MARK.ID,
+                ZWave.CommandClasses.COMMAND_CLASS_BASIC.ID
+            };
+            Assert.AreEqual(secureCommandClasses, network.GetSecureCommandClasses());
+            Assert.AreEqual(nifCommandClasses, network.GetNifCommandClasses());
+            Assert.IsTrue(network.HasSecureCommandClass(ZWave.CommandClasses.COMMAND_CLASS_VERSION.ID));
+            Assert.IsFalse(network.HasSecureCommandClass(ZWave.CommandClasses.COMMAND_CLASS_MARK.ID));
+
+            network.SetSecureCommandClasses(new byte[] { ZWave.CommandClasses.COMMAND_CLASS_VERSION.ID, ZWave.CommandClasses.COMMAND_CLASS_BASIC.ID });
+            Assert.AreEqual(secureCommandClasses, network.GetSecureCommandClasses());
+            Assert.AreEqual(nifCommandClasses, network.GetNifCommandClasses());
+        }
+
+        [Test]
+        public void SecureCommandClassesOfOwnNode_KeepTheTwoBytesOfAnExtendedCommandClassTogether()
+        {
+            // The second bytes of the extended Command Classes 0xF15E and 0xF286 are the identifiers of Z-Wave Plus Info, which is
+            // always in the NIF, and of Version.
+            byte[] extendedCommandClass1 = new byte[] { 0xF1, ZWave.CommandClasses.COMMAND_CLASS_ZWAVEPLUS_INFO.ID };
+            byte[] extendedCommandClass2 = new byte[] { 0xF2, ZWave.CommandClasses.COMMAND_CLASS_VERSION.ID };
+            byte[] zwavePlusInfo = new byte[] { ZWave.CommandClasses.COMMAND_CLASS_ZWAVEPLUS_INFO.ID };
+            byte[] version = new byte[] { ZWave.CommandClasses.COMMAND_CLASS_VERSION.ID };
+            var network = new NetworkViewPoint(null);
+            network.NodeTag = new NodeTag(1);
+            network.SetCommandClasses(zwavePlusInfo.Concat(extendedCommandClass1).Concat(version).Concat(extendedCommandClass2).ToArray());
+            network.SetNifInclusionState(InclusionStates.IncludedSecurely, isAccessEndDevice: false);
+
+            // Without a list of the application both extended Command Classes are securely supported.
+            Assert.AreEqual(extendedCommandClass1.Concat(version).Concat(extendedCommandClass2).ToArray(), network.GetSecureCommandClasses());
+            Assert.AreEqual(zwavePlusInfo, network.GetNifCommandClasses());
+
+            // Version in the list of the application does not match the second byte of 0xF286.
+            network.SetSecureCommandClasses(version);
+            Assert.AreEqual(version, network.GetSecureCommandClasses());
+            Assert.AreEqual(zwavePlusInfo.Concat(extendedCommandClass1).Concat(extendedCommandClass2).ToArray(), network.GetNifCommandClasses());
+
+            // An extended Command Class in the list of the application does not make Version securely supported.
+            network.SetSecureCommandClasses(extendedCommandClass2);
+            Assert.AreEqual(extendedCommandClass2, network.GetSecureCommandClasses());
+            Assert.AreEqual(zwavePlusInfo.Concat(extendedCommandClass1).Concat(version).ToArray(), network.GetNifCommandClasses());
         }
 
         [Test]
