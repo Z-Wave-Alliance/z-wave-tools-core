@@ -218,6 +218,38 @@ namespace BasicApplicationTests.WakeOnCriticalMessage
         }
 
         [Test]
+        public void SubstituteActionInternal_WakeOnCriticalMessageConfigurationGet_WrapsDataForNegativeTesting()
+        {
+            // Arrange: only a Notify Command is excluded, other commands of the Command Class are wrapped.
+            var network = new NetworkViewPoint();
+            byte[] configurationGet = new COMMAND_CLASS_WAKE_ON_CRITICAL_MESSAGE.WAKE_ON_CRITICAL_MESSAGE_CONFIGURATION_GET();
+            var action = new SendDataOperation(network, NODE_ID_2, configurationGet, TXO) { SubstituteSettings = Settings(SEVERITY) };
+
+            // Act.
+            var result = new WakeOnCriticalMessageManager(network).SubstituteActionInternal(action);
+
+            // Assert.
+            Assert.AreSame(action, result);
+            Assert.IsTrue(action.Data.SequenceEqual(Notify(SEVERITY, configurationGet)));
+        }
+
+        [Test]
+        public void SubstituteActionInternal_Notify_LeavesActionUnchanged()
+        {
+            // Arrange: a Notify Command MUST NOT be encapsulated by another Notify Command (CC:008D.01.00.21.003).
+            var network = new NetworkViewPoint();
+            byte[] notify = Notify(SEVERITY, CreateDataAsBasicSet());
+            var action = new SendDataOperation(network, NODE_ID_2, notify, TXO) { SubstituteSettings = Settings(SEVERITY) };
+
+            // Act.
+            var result = new WakeOnCriticalMessageManager(network).SubstituteActionInternal(action);
+
+            // Assert.
+            Assert.IsNull(result);
+            Assert.IsTrue(action.Data.SequenceEqual(notify));
+        }
+
+        [Test]
         public void SubstituteActionInternal_NoSeverity_LeavesActionUnchanged()
         {
             // Arrange.
