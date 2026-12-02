@@ -38,35 +38,53 @@ namespace ZWave.Devices
 
         public const int MAX_NODES = 0x0FFF;//1024 + 256; // 12 bit LR nodeIds + 8 bit nodeIds
         public const int MAX_ENDPOINTS = 128;
-        private byte[] _secureCommandClasses = new byte[]
-        {
-            COMMAND_CLASS_VERSION.ID,
-            COMMAND_CLASS_MANUFACTURER_SPECIFIC.ID,
-            COMMAND_CLASS_POWERLEVEL.ID,
-            COMMAND_CLASS_ASSOCIATION.ID,
-            COMMAND_CLASS_ASSOCIATION_GRP_INFO.ID,
-            COMMAND_CLASS_DEVICE_RESET_LOCALLY.ID,
-            COMMAND_CLASS_CONFIGURATION_V3.ID,
-            COMMAND_CLASS_FIRMWARE_UPDATE_MD_V5.ID,
-            COMMAND_CLASS_MULTI_CHANNEL_V4.ID,
-            COMMAND_CLASS_MULTI_CHANNEL_ASSOCIATION_V3.ID,
-            COMMAND_CLASS_WAKE_UP_V2.ID,
-
-            // Multi Channel Support only. Not presented in supported CCs.
-            COMMAND_CLASS_SWITCH_BINARY_V2.ID,
-            COMMAND_CLASS_SWITCH_ALL.ID,
-            COMMAND_CLASS_NOTIFICATION_V8.ID,
-        };
-
-        private byte[] _ownSecureCommandClasses;
+        private const byte EXTENDED_COMMAND_CLASS_MIN = 0xF1;
+        private List<byte[]> _ownSecureCommandClasses;
 
         /// <summary>
-        /// The Command Classes the own node supports securely: The list set with <see cref="SetSecureCommandClasses(byte[])"/>,
-        /// or the default list when none is set, in both cases without the <see cref="AlwaysNifCommandClasses"/>.
+        /// The identifiers in a Command Class list: One byte each, or two bytes for an extended Command Class, whose first byte
+        /// is in the range 0xF1..0xFF.
         /// </summary>
-        private byte[] OwnSecureCommandClasses
+        private static List<byte[]> SplitCommandClasses(byte[] commandClasses)
         {
-            get { return (_ownSecureCommandClasses ?? _secureCommandClasses).Where(x => !AlwaysNifCommandClasses.Contains(x)).ToArray(); }
+            var ret = new List<byte[]>();
+            for (int i = 0; i < commandClasses.Length; i++)
+            {
+                if (commandClasses[i] >= EXTENDED_COMMAND_CLASS_MIN && i + 1 < commandClasses.Length)
+                {
+                    ret.Add(new byte[] { commandClasses[i], commandClasses[i + 1] });
+                    i++;
+                }
+                else
+                {
+                    ret.Add(new byte[] { commandClasses[i] });
+                }
+            }
+
+            return ret;
+        }
+
+        private static bool IsCommandClassMark(byte[] commandClass)
+        {
+            return commandClass.Length == 1 && commandClass[0] == COMMAND_CLASS_MARK.ID;
+        }
+
+        /// <summary>
+        /// Whether the own node supports the Command Class securely, given by its identifier of one byte, or of two bytes for an
+        /// extended Command Class. Without a list set with <see cref="SetSecureCommandClasses(byte[])"/> that is every Command
+        /// Class, with one only the ones in the list. The <see cref="AlwaysNifCommandClasses"/> and the Security 0 Command
+        /// Class, which is never in the S0/S2 Commands Supported Report, are not supported securely in both cases, and neither
+        /// is the Command Class mark, which is no Command Class.
+        /// </summary>
+        private bool IsOwnSecureCommandClass(params byte[] commandClass)
+        {
+            if (commandClass.Length == 1 && (AlwaysNifCommandClasses.Contains(commandClass[0])
+                || commandClass[0] == COMMAND_CLASS_SECURITY.ID || commandClass[0] == COMMAND_CLASS_MARK.ID))
+            {
+                return false;
+            }
+
+            return _ownSecureCommandClasses == null || _ownSecureCommandClasses.Any(x => x.SequenceEqual(commandClass));
         }
 
         /// <summary>
@@ -512,20 +530,28 @@ namespace ZWave.Devices
         }
 
         /// <summary>
-        /// The given Command Classes that are in <see cref="OwnSecureCommandClasses"/> if <paramref name="securePart"/> is true,
-        /// otherwise the ones that are not; null if <paramref name="commandClasses"/> is null.
+        /// The given Command Classes the own node supports securely if <paramref name="securePart"/> is true,
+        /// otherwise the ones that are not; null if <paramref name="commandClasses"/> is null. The Command Class mark and the
+        /// controlled Command Classes behind it are never in the secure part, because the S2 Commands Supported Report must not
+        /// advertise controlled Command Classes [CC:009F.01.0E.11.003]. The two bytes of an extended Command Class stay
+        /// together.
         /// </summary>
         public byte[] GetSecureFilteredCommandClasses(byte[] commandClasses, bool securePart)
         {
             if (commandClasses != null)
             {
+                List<byte[]> all = SplitCommandClasses(commandClasses);
+                List<byte[]> supported = all.TakeWhile(x => !IsCommandClassMark(x)).ToList();
                 if (securePart)
                 {
-                    return OwnSecureCommandClasses.Where(x => commandClasses.Contains(x)).ToArray();
+                    // A list set by the application keeps its order.
+                    IEnumerable<byte[]> candidates = _ownSecureCommandClasses?.Where(x => supported.Any(y => y.SequenceEqual(x))) ?? supported;
+                    return candidates.Where(x => IsOwnSecureCommandClass(x)).SelectMany(x => x).ToArray();
                 }
                 else
                 {
-                    return commandClasses.Where(x => !OwnSecureCommandClasses.Contains(x)).ToArray();
+                    IEnumerable<byte[]> markAndControlled = all.Skip(supported.Count);
+                    return supported.Where(x => !IsOwnSecureCommandClass(x)).Concat(markAndControlled).SelectMany(x => x).ToArray();
                 }
             }
             else
@@ -535,8 +561,8 @@ namespace ZWave.Devices
         }
 
         /// <summary>
-        /// The securely supported Command Classes of a node. For the own node they are its configured Command Classes that are
-        /// in <see cref="OwnSecureCommandClasses"/>.
+        /// The securely supported Command Classes of a node. For the own node they are its configured Command Classes that it
+        /// supports securely.
         /// </summary>
         public virtual byte[] GetSecureCommandClasses(NodeTag node)
         {
@@ -660,7 +686,7 @@ namespace ZWave.Devices
             {
                 if (node == NodeTag)
                 {
-                    return OwnSecureCommandClasses.Contains(cmdClass);
+                    return IsOwnSecureCommandClass(cmdClass);
                 }
                 else
                 {
@@ -783,7 +809,7 @@ namespace ZWave.Devices
         }
 
         /// <summary>
-        /// The configured Command Classes of the own node that are not in <see cref="OwnSecureCommandClasses"/>.
+        /// The configured Command Classes of the own node that it does not support securely.
         /// </summary>
         public byte[] GetNonSecureCommandClasses()
         {
@@ -944,12 +970,13 @@ namespace ZWave.Devices
         }
 
         /// <summary>
-        /// Sets the Command Classes the own node supports securely; null restores the default list. The
-        /// <see cref="AlwaysNifCommandClasses"/> in the list are ignored.
+        /// Sets the Command Classes the own node supports securely; null makes every Command Class securely supported.
+        /// The <see cref="AlwaysNifCommandClasses"/>, the Security 0 Command Class and the Command Class mark in the list are
+        /// ignored. An extended Command Class takes two bytes.
         /// </summary>
         public void SetSecureCommandClasses(byte[] cmdClasses)
         {
-            _ownSecureCommandClasses = cmdClasses;
+            _ownSecureCommandClasses = cmdClasses == null ? null : SplitCommandClasses(cmdClasses);
         }
 
         public int GetTimeoutValue(NodeTag[] nodeIds, bool IsInclusion)
