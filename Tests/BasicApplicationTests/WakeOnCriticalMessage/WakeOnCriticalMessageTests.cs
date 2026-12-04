@@ -373,6 +373,22 @@ namespace BasicApplicationTests.WakeOnCriticalMessage
         }
 
         [Test]
+        public void SubstituteActionInternal_OneBytePayload_WrapsData()
+        {
+            // Arrange: a No Operation command has a single byte, the minimum Payload Length (CC:008D.01.04.11.005).
+            var network = new NetworkViewPoint();
+            byte[] primaryCmd = new byte[] { COMMAND_CLASS_NO_OPERATION.ID };
+            var action = new SendDataOperation(network, NODE_ID_2, primaryCmd, TXO) { SubstituteSettings = Settings(SEVERITY) };
+
+            // Act.
+            var result = new WakeOnCriticalMessageManager(network).SubstituteActionInternal(action);
+
+            // Assert.
+            Assert.AreSame(action, result);
+            Assert.IsTrue(action.Data.SequenceEqual(Notify(SEVERITY, primaryCmd)));
+        }
+
+        [Test]
         public void SubstituteActionInternal_NoCommandData_LeavesActionUnchanged()
         {
             // Arrange: the SecurityManager answers an S2 MOS extension with an MPAN-only action.
