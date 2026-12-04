@@ -125,7 +125,9 @@ namespace ZWave.BasicApplication
             {
                 byte[] data = GetData(action);
                 // Data is null for S2 messages that only carry extensions (e.g. the MPAN answer to MOS).
-                if (data != null && data.Length > 1 && !IsNotify(data) && !HasSpanExtension(data))
+                // The payload is opaque to the Notify Command, so a single byte is wrapped as well
+                // (Payload Length 1..39, CC:008D.01.04.11.005).
+                if (data != null && data.Length > 0 && !IsNotify(data) && !HasSpanExtension(data))
                 {
                     if (IsEncryptedByFirmware(action))
                     {
