@@ -1199,6 +1199,7 @@ namespace BasicApplicationTests.Security
             var etMpan = _ctrlSecond.ExpectData(NODE_ID_1, null, new[] { ExtensionTypes.Mpan }, EXPECT_TIMEOUT, null);
             SendMosNonceReportFromReceiver();
             Assert.IsTrue(etMpan.WaitCompletedSignal());
+            WaitUntilReceiverHandledFrames();
             // The receiver is out of sync for the group again, so its next Nonce Report carries MOS as well.
             _smiSecond.MpanTable.GetContainer(nodeGroupId).SetMosState(true);
 
@@ -1218,8 +1219,6 @@ namespace BasicApplicationTests.Security
             AssertMpanInSync(nodeGroupId);
         }
 
-        private byte _nonceReportSequenceNumber = 0xF0;
-
         /// <summary>
         /// Sends a non-secure S2 Nonce Report with only the MOS flag from the receiver to the sender, as the receiver's security
         /// layer does when it gets a singlecast follow-up for a group without MPAN.
@@ -1228,7 +1227,7 @@ namespace BasicApplicationTests.Security
         {
             var nonceReport = new COMMAND_CLASS_SECURITY_2.SECURITY_2_NONCE_REPORT
             {
-                sequenceNumber = _nonceReportSequenceNumber++,
+                sequenceNumber = GetUnusedRxSequenceNumber(_smiFirst),
                 properties1 = new COMMAND_CLASS_SECURITY_2.SECURITY_2_NONCE_REPORT.Tproperties1 { mos = 1 }
             };
             _ctrlSecond.SendData(NODE_ID_1, nonceReport, TXO, new SubstituteSettings(SubstituteFlags.DenySecurity, 0));
@@ -1243,10 +1242,29 @@ namespace BasicApplicationTests.Security
         {
             var undecryptableFrame = new byte[]
             {
-                COMMAND_CLASS_SECURITY_2.ID, COMMAND_CLASS_SECURITY_2.SECURITY_2_MESSAGE_ENCAPSULATION.ID, 0x77, 0x00,
-                0x13, 0x57, 0x9B, 0xDF, 0x24, 0x68, 0xAC, 0xE0, 0x35, 0x79
+                COMMAND_CLASS_SECURITY_2.ID, COMMAND_CLASS_SECURITY_2.SECURITY_2_MESSAGE_ENCAPSULATION.ID,
+                GetUnusedRxSequenceNumber(_smiSecond), 0x00, 0x13, 0x57, 0x9B, 0xDF, 0x24, 0x68, 0xAC, 0xE0, 0x35, 0x79
             };
             _ctrlFirst.SendData(NODE_ID_2, undecryptableFrame, TXO, new SubstituteSettings(SubstituteFlags.DenySecurity, 0));
+        }
+
+        /// <summary>
+        /// Returns a sequence number for a frame that the test sends past the security layer: the node does not drop it as a
+        /// duplicate of the last frame it received from its peer, and the peer does not use it for its next frames.
+        /// </summary>
+        private byte GetUnusedRxSequenceNumber(SecurityManagerInfo securityManagerInfo)
+        {
+            return (byte)(securityManagerInfo.SpanTable.GetRxSequenceNumber(PEER_NODE_ID_2) + 0x80);
+        }
+
+        /// <summary>
+        /// Waits until the receiver has handled the frames it got so far. The receiver's session completes an ExpectData for a
+        /// frame before its security layer finishes handling that frame, e.g. before it reports MOS for a group in MOS state.
+        /// A local request runs on the same session thread after that handling.
+        /// </summary>
+        private void WaitUntilReceiverHandledFrames()
+        {
+            Assert.IsTrue(_ctrlSecond.MemoryGetId());
         }
 
         /// <summary>
@@ -1301,8 +1319,12 @@ namespace BasicApplicationTests.Security
         private NodeGroupId SyncMpan()
         {
             SyncSpan();
+            // The receiver has no MPAN for the new group, so it reports MOS on the follow-up and gets the MPAN in a frame with
+            // only the MPAN extension.
+            var etMpan = _ctrlSecond.ExpectData(NODE_ID_1, null, new[] { ExtensionTypes.Mpan }, EXPECT_TIMEOUT, null);
             _ctrlFirst.SendDataMulti(new[] { NODE_ID_2 }, CreateDataAsVersionWakeUpNotify(), TXO);
-            Thread.Sleep(MPAN_SYNC_TIMEOUT);
+            Assert.IsTrue(etMpan.WaitCompletedSignal());
+            WaitUntilReceiverHandledFrames();
             var groupsOnSender = _smiFirst.MpanTable.SelectGroupIds(NODE_ID_1);
             Assert.IsTrue(groupsOnSender.Length > 0);
             return new NodeGroupId(NODE_ID_1, groupsOnSender[0]);
