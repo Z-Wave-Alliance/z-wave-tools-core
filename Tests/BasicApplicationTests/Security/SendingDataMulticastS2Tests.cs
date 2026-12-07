@@ -24,7 +24,10 @@ namespace BasicApplicationTests.Security
         private readonly byte[] fakeMpanState = new byte[] { 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00 };
 
         private const int MPAN_SYNC_TIMEOUT = 222;
-        private static readonly byte[] WRONG_SPAN = new byte[] { 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01 };
+        private static readonly byte[] WRONG_SPAN = new byte[]
+        {
+            0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01
+        };
         #endregion
 
         private SecurityManagerInfo _smiFirst;
@@ -1127,54 +1130,169 @@ namespace BasicApplicationTests.Security
         }
 
         [Test]
-        public void SendMpan_ReceiverCannotDecryptMpanFrame_MpanResentOnSos()
+        public void SendMpan_MpanFrameNotDecrypted_MpanResentAfterSos()
         {
             // Arrange.
-            _ctrlFirst.SessionClient.GetSubstituteManager(typeof(SupervisionManager))?.Suspend();
-            _ctrlSecond.SessionClient.GetSubstituteManager(typeof(SupervisionManager))?.Suspend();
+            SuspendSupervision();
             var nodeGroupId = SyncMpan();
-            // The receiver loses the MPAN, as if it had never received it.
+            // The receiver has no MPAN for the group.
             _smiSecond.MpanTable.RemoveRecord(nodeGroupId);
-            // The MPAN frame is the next frame the sender encrypts. It uses a wrong SPAN, so the receiver
-            // cannot decrypt it and answers with SOS, as after a collision with a frame from the receiver.
+            // The frame with only the MPAN extension is the next frame the sender encrypts. It uses a wrong SPAN, so the receiver
+            // cannot decrypt it and answers with an SOS Nonce Report, as after a collision with a frame of the receiver.
             _smiFirst.SetTestSpanS2(WRONG_SPAN, 1);
+            var nonceReportsOnSender = ListenToNonceReportsFromReceiver(out ActionToken listenToken);
 
             // Act.
+            // The receiver reports MOS, so the sender sends the frame with only the MPAN extension.
             var etMpan = _ctrlSecond.ExpectData(NODE_ID_1, null, new[] { ExtensionTypes.Mpan }, EXPECT_TIMEOUT, null);
-            var mosNonceReport = new COMMAND_CLASS_SECURITY_2.SECURITY_2_NONCE_REPORT
-            {
-                sequenceNumber = 0xF0,
-                properties1 = new COMMAND_CLASS_SECURITY_2.SECURITY_2_NONCE_REPORT.Tproperties1 { mos = 1 }
-            };
-            _ctrlSecond.SendData(NODE_ID_1, mosNonceReport, TXO, new SubstituteSettings(SubstituteFlags.DenySecurity, 0));
-            var etMpanRes = etMpan.WaitCompletedSignal();
+            SendMosNonceReportFromReceiver();
+            var etMpanRes = (ExpectDataResult)etMpan.WaitCompletedSignal();
+            _ctrlFirst.Cancel(listenToken);
 
             // Assert.
-            Assert.IsTrue(etMpanRes);
+            AssertSosNonceReport(nonceReportsOnSender, false);
+            Assert.IsTrue(etMpanRes, "The sender did not send the MPAN again after the SOS Nonce Report.");
+            CollectionAssert.AreEqual(new[] { nodeGroupId.GroupId }, GetMpanGroupIds(etMpanRes.Extensions));
             AssertMpanInSync(nodeGroupId);
         }
 
         [Test]
-        public void SendData_NonceReportWithSosAndMos_ResendCarriesMpan()
+        public void SendMpan_OtherGroupSentBeforeSos_MpanOfPreviousGroupNotResent()
         {
             // Arrange.
-            _ctrlFirst.SessionClient.GetSubstituteManager(typeof(SupervisionManager))?.Suspend();
-            _ctrlSecond.SessionClient.GetSubstituteManager(typeof(SupervisionManager))?.Suspend();
-            var versionGetCmd = CreateDataAsVersionGet();
-            var nodeGroupId = SyncMpan();
-            // The receiver is out of sync for the group, so its SOS Nonce Report also carries MOS.
-            _smiSecond.MpanTable.GetContainer(nodeGroupId).SetMosState(true);
-            // The receiver cannot decrypt the next frame from the sender.
-            _smiFirst.SetTestSpanS2(WRONG_SPAN, 1);
+            SuspendSupervision();
+            var previousGroup = SyncMpan();
+            // The receiver gets the MPAN of the group in a frame with only the MPAN extension. This frame stays the last frame
+            // the sender encrypted for the receiver.
+            _smiSecond.MpanTable.RemoveRecord(previousGroup);
+            var etMpan = _ctrlSecond.ExpectData(NODE_ID_1, null, new[] { ExtensionTypes.Mpan }, EXPECT_TIMEOUT, null);
+            SendMosNonceReportFromReceiver();
+            Assert.IsTrue(etMpan.WaitCompletedSignal());
+            // A multicast to another group without the receiver becomes the most recently transmitted multicast frame.
+            _ctrlFirst.SendDataMulti(new[] { NODE_ID_3 }, CreateDataAsVersionWakeUpNotify(), TXO);
+            Thread.Sleep(MPAN_SYNC_TIMEOUT);
+            Assert.IsTrue(_smiFirst.MpanTable.SelectGroupIds(NODE_ID_1).Any(x => x != previousGroup.GroupId));
 
             // Act.
-            var etVersionGetWithMpan = _ctrlSecond.ExpectData(NODE_ID_1, versionGetCmd, new[] { ExtensionTypes.Mpan }, EXPECT_TIMEOUT, null);
-            _ctrlFirst.SendData(NODE_ID_2, versionGetCmd, TXO);
-            var etRes = etVersionGetWithMpan.WaitCompletedSignal();
+            // The receiver cannot decrypt a frame and answers with an SOS Nonce Report.
+            var nonceReportsOnSender = ListenToNonceReportsFromReceiver(out ActionToken listenToken);
+            var etMpanAfterSos = _ctrlSecond.ExpectData(NODE_ID_1, null, new[] { ExtensionTypes.Mpan }, EXPECT_TIMEOUT, null);
+            SendUndecryptableFrameToReceiver();
+            var etMpanAfterSosRes = etMpanAfterSos.WaitCompletedSignal();
+            _ctrlFirst.Cancel(listenToken);
 
             // Assert.
-            Assert.IsTrue(etRes);
+            AssertSosNonceReport(nonceReportsOnSender, false);
+            // The MPAN extension must carry the Group ID of the most recently transmitted multicast frame (CC:009F.01.03.11.019).
+            Assert.IsFalse(etMpanAfterSosRes, "The sender sent the MPAN of a group that is not the most recently transmitted one.");
+        }
+
+        [Test]
+        public void SendMpan_SosAndMosForMpanFrame_ResendCarriesOneMpanExtension()
+        {
+            // Arrange.
+            SuspendSupervision();
+            var nodeGroupId = SyncMpan();
+            // The receiver gets the MPAN of the group in a frame with only the MPAN extension. This frame stays the last frame
+            // the sender encrypted for the receiver.
+            _smiSecond.MpanTable.RemoveRecord(nodeGroupId);
+            var etMpan = _ctrlSecond.ExpectData(NODE_ID_1, null, new[] { ExtensionTypes.Mpan }, EXPECT_TIMEOUT, null);
+            SendMosNonceReportFromReceiver();
+            Assert.IsTrue(etMpan.WaitCompletedSignal());
+            // The receiver is out of sync for the group again, so its next Nonce Report carries MOS as well.
+            _smiSecond.MpanTable.GetContainer(nodeGroupId).SetMosState(true);
+
+            // Act.
+            // The receiver cannot decrypt a frame and answers with a Nonce Report with SOS and MOS.
+            var nonceReportsOnSender = ListenToNonceReportsFromReceiver(out ActionToken listenToken);
+            var etMpanAfterSosAndMos = _ctrlSecond.ExpectData(NODE_ID_1, null, new[] { ExtensionTypes.Mpan }, EXPECT_TIMEOUT, null);
+            SendUndecryptableFrameToReceiver();
+            var etMpanAfterSosAndMosRes = (ExpectDataResult)etMpanAfterSosAndMos.WaitCompletedSignal();
+            _ctrlFirst.Cancel(listenToken);
+
+            // Assert.
+            AssertSosNonceReport(nonceReportsOnSender, true);
+            // Both the SOS and the MOS handling add the MPAN of the same group, but the frame carries it only once.
+            Assert.IsTrue(etMpanAfterSosAndMosRes);
+            CollectionAssert.AreEqual(new[] { nodeGroupId.GroupId }, GetMpanGroupIds(etMpanAfterSosAndMosRes.Extensions));
             AssertMpanInSync(nodeGroupId);
+        }
+
+        private byte _nonceReportSequenceNumber = 0xF0;
+
+        /// <summary>
+        /// Sends a non-secure S2 Nonce Report with only the MOS flag from the receiver to the sender, as the receiver's security
+        /// layer does when it gets a singlecast follow-up for a group without MPAN.
+        /// </summary>
+        private void SendMosNonceReportFromReceiver()
+        {
+            var nonceReport = new COMMAND_CLASS_SECURITY_2.SECURITY_2_NONCE_REPORT
+            {
+                sequenceNumber = _nonceReportSequenceNumber++,
+                properties1 = new COMMAND_CLASS_SECURITY_2.SECURITY_2_NONCE_REPORT.Tproperties1 { mos = 1 }
+            };
+            _ctrlSecond.SendData(NODE_ID_1, nonceReport, TXO, new SubstituteSettings(SubstituteFlags.DenySecurity, 0));
+        }
+
+        /// <summary>
+        /// Sends an S2 Message Encapsulation that the receiver cannot decrypt, so that the receiver's security layer answers with
+        /// an SOS Nonce Report. DenySecurity bypasses the sender's security layer, so the frame does not replace the frame that
+        /// the sender stored for retransmission.
+        /// </summary>
+        private void SendUndecryptableFrameToReceiver()
+        {
+            var undecryptableFrame = new byte[]
+            {
+                COMMAND_CLASS_SECURITY_2.ID, COMMAND_CLASS_SECURITY_2.SECURITY_2_MESSAGE_ENCAPSULATION.ID, 0x77, 0x00,
+                0x13, 0x57, 0x9B, 0xDF, 0x24, 0x68, 0xAC, 0xE0, 0x35, 0x79
+            };
+            _ctrlFirst.SendData(NODE_ID_2, undecryptableFrame, TXO, new SubstituteSettings(SubstituteFlags.DenySecurity, 0));
+        }
+
+        /// <summary>
+        /// Collects the S2 Nonce Reports that the sender receives from the receiver until the returned token is cancelled.
+        /// </summary>
+        private List<COMMAND_CLASS_SECURITY_2.SECURITY_2_NONCE_REPORT> ListenToNonceReportsFromReceiver(out ActionToken listenToken)
+        {
+            var nonceReports = new List<COMMAND_CLASS_SECURITY_2.SECURITY_2_NONCE_REPORT>();
+            listenToken = _ctrlFirst.ListenData(x =>
+            {
+                if (x.SrcNode.Id == NODE_ID_2.Id && x.Command != null && x.Command.Length > 3 &&
+                    x.Command[0] == COMMAND_CLASS_SECURITY_2.ID && x.Command[1] == COMMAND_CLASS_SECURITY_2.SECURITY_2_NONCE_REPORT.ID)
+                {
+                    lock (nonceReports)
+                    {
+                        nonceReports.Add(x.Command);
+                    }
+                }
+            });
+            return nonceReports;
+        }
+
+        /// <summary>
+        /// Asserts that the receiver itself sent an SOS Nonce Report, with or without MOS.
+        /// </summary>
+        private static void AssertSosNonceReport(List<COMMAND_CLASS_SECURITY_2.SECURITY_2_NONCE_REPORT> nonceReports, bool isMosExpected)
+        {
+            lock (nonceReports)
+            {
+                Assert.IsTrue(nonceReports.Any(x => x.properties1.sos == 1 && x.properties1.mos == (isMosExpected ? 1 : 0)),
+                    $"The receiver did not send an SOS Nonce Report{(isMosExpected ? " with MOS" : "")}.");
+            }
+        }
+
+        private void SuspendSupervision()
+        {
+            _ctrlFirst.SessionClient.GetSubstituteManager(typeof(SupervisionManager))?.Suspend();
+            _ctrlSecond.SessionClient.GetSubstituteManager(typeof(SupervisionManager))?.Suspend();
+        }
+
+        private static byte[] GetMpanGroupIds(Extensions extensions)
+        {
+            return extensions.EncryptedExtensionsList
+                .Where(x => x.properties1.type == (byte)ExtensionTypes.Mpan && x.extension != null && x.extension.Count > 0)
+                .Select(x => x.extension[0])
+                .ToArray();
         }
 
         /// <summary>

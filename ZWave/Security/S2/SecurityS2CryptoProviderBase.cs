@@ -742,7 +742,8 @@ namespace ZWave.Security
             return senderNonce;
         }
 
-        protected virtual void SaveDataForRetransmission(InvariantPeerNodeId peerNodeId, byte[] plainData, byte? mpanGroupId, SubstituteSettings substituteSettings, SecuritySchemes scheme)
+        protected virtual void SaveDataForRetransmission(InvariantPeerNodeId peerNodeId, byte[] plainData, byte? mpanGroupId,
+            SubstituteSettings substituteSettings, SecuritySchemes scheme)
         {
         }
 

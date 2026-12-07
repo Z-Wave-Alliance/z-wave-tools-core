@@ -121,12 +121,18 @@ namespace ZWave.BasicApplication.Operations
                                                     _spanTable.GetTxSequenceNumber(peerNodeId, _securityManagerInfo.GetInitialS2SequenceNumber()),
                                                     nonceReportCmd.sequenceNumber);
 
-                                                dataToSend = rrec.Data;
-                                                scheme = rrec.SecurityScheme;
-                                                substituteSettings = rrec.SubstituteSettings;
-                                                if (rrec.MpanGroupId.HasValue)
+                                                if (rrec.Data != null)
                                                 {
-                                                    // Resend a lost MPAN with the current MPAN state of its group.
+                                                    dataToSend = rrec.Data;
+                                                    scheme = rrec.SecurityScheme;
+                                                    substituteSettings = rrec.SubstituteSettings;
+                                                }
+                                                else if (rrec.MpanGroupId.HasValue &&
+                                                    rrec.MpanGroupId.Value == _securityS2CryptoProvider.LastSentMulticastGroupId)
+                                                {
+                                                    // The lost frame carried only the MPAN extension. The receiver reports MOS for a group only once
+                                                    // (CC:009F.01.02.11.00D), so the MPAN is sent again the same way as on MOS. Only for the group
+                                                    // of the most recently transmitted multicast frame (CC:009F.01.03.11.019).
                                                     var mpanNodeGroupId = new NodeGroupId(destNode, rrec.MpanGroupId.Value);
                                                     if (_mpanTable.CheckMpanExists(mpanNodeGroupId))
                                                     {
@@ -221,11 +227,7 @@ namespace ZWave.BasicApplication.Operations
                             ISendDataAction sendData = null;
                             if (SecuritySchemeSet.ALLS2.Contains(scheme))
                             {
-                                // A resend on SOS keeps its Security Scheme, so the MPAN extension goes with the SendDataExOperation.
-                                sendData = new SendDataExOperation(_network, ReceivedAchData.DstNode, ReceivedAchData.SrcNode, dataToSend, _securityManagerInfo.TxOptions, scheme)
-                                {
-                                    Extensions = extensions
-                                };
+                                sendData = new SendDataExOperation(_network, ReceivedAchData.DstNode, ReceivedAchData.SrcNode, dataToSend, _securityManagerInfo.TxOptions, scheme);
                             }
                             else
                             {
