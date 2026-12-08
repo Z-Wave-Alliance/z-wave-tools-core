@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // SPDX-FileCopyrightText: Silicon Laboratories Inc. <https://www.silabs.com>
+// SPDX-FileCopyrightText: Z-Wave Alliance <https://z-wavealliance.org>
 using ZWave.Enums;
 using ZWave.BasicApplication.Enums;
 
@@ -55,7 +56,7 @@ namespace ZWave.BasicApplication
         {
             OutputParameters = ou.DataFrame.Payload;
             SpecificResult.ByteArray = OutputParameters;
-            if (SpecificResult.ByteValue > 0)
+            if (IsSuccessResponse(OutputParameters))
             {
                 SetStateCompleted(ou);
             }
@@ -63,6 +64,14 @@ namespace ZWave.BasicApplication
             {
                 SetStateFailed(ou);
             }
+        }
+
+        /// <summary>
+        /// Whether the payload of the response reports success: Its first byte is above zero.
+        /// </summary>
+        protected virtual bool IsSuccessResponse(byte[] payload)
+        {
+            return SpecificResult.ByteValue > 0;
         }
 
         protected abstract byte[] CreateInputParameters();
