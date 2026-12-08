@@ -121,9 +121,24 @@ namespace ZWave.BasicApplication.Operations
                                                     _spanTable.GetTxSequenceNumber(peerNodeId, _securityManagerInfo.GetInitialS2SequenceNumber()),
                                                     nonceReportCmd.sequenceNumber);
 
-                                                dataToSend = rrec.Data;
-                                                scheme = rrec.SecurityScheme;
-                                                substituteSettings = rrec.SubstituteSettings;
+                                                if (rrec.Data != null)
+                                                {
+                                                    dataToSend = rrec.Data;
+                                                    scheme = rrec.SecurityScheme;
+                                                    substituteSettings = rrec.SubstituteSettings;
+                                                }
+                                                else if (rrec.MpanGroupId.HasValue &&
+                                                    rrec.MpanGroupId.Value == _securityS2CryptoProvider.LastSentMulticastGroupId)
+                                                {
+                                                    // The lost frame carried only the MPAN extension. The receiver reports MOS for a group only once
+                                                    // (CC:009F.01.02.11.00D), so the MPAN is sent again the same way as on MOS. Only for the group
+                                                    // of the most recently transmitted multicast frame (CC:009F.01.03.11.019).
+                                                    var mpanNodeGroupId = new NodeGroupId(destNode, rrec.MpanGroupId.Value);
+                                                    if (_mpanTable.CheckMpanExists(mpanNodeGroupId))
+                                                    {
+                                                        extensions = AddMpanExtension(extensions, mpanNodeGroupId);
+                                                    }
+                                                }
                                                 rrec.Counter--;
                                             }
                                             else
@@ -143,13 +158,12 @@ namespace ZWave.BasicApplication.Operations
                                     {
                                         var groupId = _securityS2CryptoProvider.LastSentMulticastGroupId;
 
-                                        extensions = new Extensions();
                                         var nodeGroupId = new NodeGroupId(destNode, groupId);
                                         if (!_mpanTable.CheckMpanExists(nodeGroupId))
                                         {
                                             _mpanTable.AddOrReplace(nodeGroupId, 0x55, null, _securityS2CryptoProvider.GetRandomData());
                                         }
-                                        extensions.AddMpanExtension(_mpanTable.GetContainer(nodeGroupId).MpanState, groupId);
+                                        extensions = AddMpanExtension(extensions, nodeGroupId);
                                     }
                                 }
                             }
@@ -286,6 +300,21 @@ namespace ZWave.BasicApplication.Operations
                         _securityManagerInfo.IsActive);
                 }
             }
+        }
+
+        /// <summary>
+        /// Adds the MPAN extension of the group with its current MPAN state, unless the extensions already carry it.
+        /// </summary>
+        private Extensions AddMpanExtension(Extensions extensions, NodeGroupId nodeGroupId)
+        {
+            var ret = extensions ?? new Extensions();
+            bool hasGroup = ret.EncryptedExtensionsList.Any(x => x.properties1.type == (byte)ExtensionTypes.Mpan &&
+                x.extension != null && x.extension.Count > 0 && x.extension[0] == nodeGroupId.GroupId);
+            if (!hasGroup)
+            {
+                ret.AddMpanExtension(_mpanTable.GetContainer(nodeGroupId).MpanState, nodeGroupId.GroupId);
+            }
+            return ret;
         }
 
         private bool ValidateS2MessageExtensions(byte[] command)
