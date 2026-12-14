@@ -135,6 +135,10 @@
     <PackageReference Include="SSH.NET">
       <Version>2026.0.0</Version>
     </PackageReference>
+    <!-- SSH.NET pulls in a vulnerable Microsoft.Bcl.Cryptography (GHSA-jhxf-6qff-p2jg); pin the patched version. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography">
+      <Version>10.0.16</Version>
+    </PackageReference>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
 </Project>
