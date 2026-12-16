@@ -52,8 +52,8 @@
     <Compile Include="Operations\ExpectPtiDataOperation.cs" />
     <Compile Include="Operations\ExpectDataOperation.cs" />
     <Compile Include="Operations\GetFrequencyStr4xOperation.cs" />
-    <Compile Include="Operations\GetLRChConfigsOperation.cs" />
-    <Compile Include="Operations\GetLRChConfigStrOperation.cs" />
+    <Compile Include="Operations\GetLrChConfigsOperation.cs" />
+    <Compile Include="Operations\GetLrChConfigStrOperation.cs" />
     <Compile Include="Operations\GetLRRegionsOperation.cs" />
     <Compile Include="Operations\ListenDataOperation.cs" />
     <Compile Include="Operations\SetLRChConfigOperation.cs" />
@@ -84,6 +84,7 @@
     <Compile Include="DataFrame.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="Security\SecurityManager.cs" />
+    <Compile Include="WakeOnCriticalMessage\WakeOnCriticalMessageParser.cs" />
     <Compile Include="ZnifferFrameClient.cs" />
     <Compile Include="ZnifferFrameLayer.cs" />
   </ItemGroup>
