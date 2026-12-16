@@ -110,7 +110,8 @@ namespace ZWave.Xml.Application
                         }
                         else if (item.SizeReference != null)
                         {
-                            for (int i = 0; i < GetSize(item.SizeReference, vgParams); i++)
+                            int size = GetSize(item.SizeReference, vgParams);
+                            for (int i = 0; i < size; i++)
                             {
                                 ParamValue vg = ParamValue.CreateParamValue(item);
                                 vg.InnerValues = new List<ParamValue>();
@@ -185,7 +186,8 @@ namespace ZWave.Xml.Application
                         }
                         else if (item.SizeReference != null)
                         {
-                            for (int i = 0; i < GetSize(item.SizeReference, vgParams) + item.SizeChange; i++)
+                            int size = GetSize(item.SizeReference, vgParams) + item.SizeChange;
+                            for (int i = 0; i < size && data.Length > index; i++)
                             {
                                 for (int j = 0; j < bytesCount; j++)
                                 {
@@ -383,9 +385,13 @@ namespace ZWave.Xml.Application
             return ret;
         }
 
-        private byte GetSize(string sizeRef, IList<ParamValue> vgParams)
+        /// <summary>
+        /// Returns the value of the parameter (or bit field) that holds the size of a variable length parameter.
+        /// A size parameter of several bytes (e.g. a WORD) is evaluated as an unsigned big-endian value.
+        /// </summary>
+        private int GetSize(string sizeRef, IList<ParamValue> vgParams)
         {
-            byte ret = 0;
+            int ret = 0;
             string[] tokens = sizeRef.Split('.');
             bool inParent = false;
             if (sizeRef.StartsWith("Parent."))
@@ -410,21 +416,33 @@ namespace ZWave.Xml.Application
                     ParamValue s = p.InnerValues.FirstOrDefault(x => x.ParamDefinition.Name == tokens[1]);
                     if (s != null)
                     {
-                        if (s.ByteValueList.Count > 0)
-                        {
-                            ret = s.ByteValueList[0];
-                        }
+                        ret = ToUnsignedBigEndian(s.ByteValueList);
                     }
                 }
                 else
                 {
-                    if (p.ByteValueList.Count > 0)
-                    {
-                        ret = p.ByteValueList[0];
-                    }
+                    ret = ToUnsignedBigEndian(p.ByteValueList);
                 }
             }
             return ret;
+        }
+
+        private static int ToUnsignedBigEndian(IList<byte> bytes)
+        {
+            long ret = 0;
+            if (bytes != null)
+            {
+                foreach (byte b in bytes)
+                {
+                    ret = (ret << 8) | b;
+                    if (ret > int.MaxValue)
+                    {
+                        // Clamped: a size never exceeds the frame length.
+                        return int.MaxValue;
+                    }
+                }
+            }
+            return (int)ret;
         }
 
         private static byte GetParamBits(Param prm)
