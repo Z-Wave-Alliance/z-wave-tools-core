@@ -42,5 +42,6 @@ namespace ZWave.Enums
         SecurityFailed = 0x00000040,
         MultiChannel = 0x00000080,
         Settings = 0x00000100,
+        WakeOnCriticalMessage = 0x00000200,
     }
 }
