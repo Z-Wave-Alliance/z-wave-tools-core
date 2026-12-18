@@ -111,7 +111,7 @@ namespace ZWave.Xml.Application
                         else if (item.SizeReference != null)
                         {
                             int size = GetSize(item.SizeReference, vgParams);
-                            for (int i = 0; i < size; i++)
+                            for (int i = 0; i < size && data.Length > index; i++)
                             {
                                 ParamValue vg = ParamValue.CreateParamValue(item);
                                 vg.InnerValues = new List<ParamValue>();

@@ -20,6 +20,7 @@ namespace ZWaveTests
         private const byte WordLengthReport = 0x01;
         private const byte ByteLengthReport = 0x02;
         private const byte BitFieldLengthReport = 0x03;
+        private const byte WordCountGroupReport = 0x04;
 
         private const string SampleXml = @"<?xml version=""1.0"" encoding=""us-ascii""?>
 <zw_classes version=""2.19.1"">
@@ -45,6 +46,12 @@ namespace ZWaveTests
       <param key=""0x01"" name=""Value"" type=""VARIANT"">
         <variant paramoffs=""0"" sizemask=""0x07"" />
       </param>
+    </cmd>
+    <cmd key=""0x04"" name=""SAMPLE_WORD_COUNT_GROUP_REPORT"" help=""Sample Word Count Group Report"">
+      <param key=""0x00"" name=""Group Count"" type=""WORD"" />
+      <variant_group key=""0x01"" name=""vg1"" paramOffs=""0x00"" sizemask=""0xFF"" sizeoffs=""0x00"">
+        <param key=""0x00"" name=""Group Value"" type=""BYTE"" />
+      </variant_group>
     </cmd>
   </cmd_class>
 </zw_classes>
@@ -105,7 +112,7 @@ namespace ZWaveTests
         }
 
         [Test]
-        public void ParseApplicationObject_WordLengthBeyondPayload_StopsAtPayloadEnd()
+        public void ParseApplicationObject_WordLengthBeyondPayload_ReturnsRemainingBytes()
         {
             byte[] payload = Payload(WordLengthReport, new byte[] { 0x02, 0xFF, 0xFF }, 4);
 
@@ -137,6 +144,34 @@ namespace ZWaveTests
             byte[] payload = Payload(BitFieldLengthReport, new byte[] { 0xFB }, 3);
 
             CollectionAssert.AreEqual(payload.Skip(3).ToArray(), ParseData(payload, "Value"));
+        }
+
+        private int ParseGroupCount(byte[] payload)
+        {
+            _definition.ParseApplicationObject(payload, out CommandClassValue[] values);
+            Assert.IsNotNull(values);
+            // Without any group, the parser keeps the empty variant group itself as a value.
+            return values.Single().CommandValue.ParamValues.Count(x => x.ParamDefinition.Mode == ParamModes.VariantGroup
+                && x.InnerValues != null && x.InnerValues.Count > 0);
+        }
+
+        [TestCase(0x0000, 0)]
+        [TestCase(0x0002, 2)]
+        [TestCase(0x0102, 258)] // More than 255 groups
+        public void ParseApplicationObject_WordCountGroup_ReadsAllGroups(int count, int expectedGroups)
+        {
+            byte[] payload = Payload(WordCountGroupReport, new byte[] { (byte)(count >> 8), (byte)count }, expectedGroups);
+
+            Assert.AreEqual(expectedGroups, ParseGroupCount(payload));
+        }
+
+        [Test]
+        public void ParseApplicationObject_WordCountGroupBeyondPayload_StopsAtPayloadEnd()
+        {
+            // Without the stop at the payload end, 0xFFFF empty groups would be created.
+            byte[] payload = Payload(WordCountGroupReport, new byte[] { 0xFF, 0xFF }, 2);
+
+            Assert.AreEqual(2, ParseGroupCount(payload));
         }
     }
 }
