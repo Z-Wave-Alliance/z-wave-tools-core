@@ -11,6 +11,10 @@
     <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
     <FileAlignment>512</FileAlignment>
     <TargetFrameworkProfile />
+    <!-- A test library gets no binding redirects by default. The test host needs them as soon as a package is
+         resolved to a newer version than a referenced library was compiled against, see SshNetRuntimeDependencyTests. -->
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <GenerateBindingRedirectsOutputType>true</GenerateBindingRedirectsOutputType>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
     <DebugSymbols>true</DebugSymbols>
@@ -63,6 +67,7 @@
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="SessionClientTests.cs" />
     <Compile Include="SessionLayer\QueueTests.cs" />
+    <Compile Include="SshNetRuntimeDependencyTests.cs" />
     <Compile Include="StorageAttachmentTests.cs" />
     <Compile Include="DefineSetHeaderTests.cs" />
     <Compile Include="DefineSetNamingTests.cs" />
